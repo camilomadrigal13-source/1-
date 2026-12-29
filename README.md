@@ -11,7 +11,7 @@ App Android para construir buenos hábitos y romper los malos. Los datos se qued
 Textos propios, inspirados en el método de James Clear. No es una app oficial ni está afiliada al autor.
 
 ## Instalar
-Descargar el APK de la sección Releases (Android 8 o superior).
+Descargar [Uno-por-ciento-1.0.apk](Uno-por-ciento-1.0.apk) (Android 8 o superior).
 
 ## Compilar
 `gradle assembleRelease` con Android SDK 35 y JDK 17+. Para firmar: variables `UNO_KEYSTORE` y `UNO_KEYSTORE_PASS`.
