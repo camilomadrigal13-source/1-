@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.camilomadrigal.unoporciento'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.camilomadrigal.unoporciento'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    def ks = System.getenv('UNO_KEYSTORE')
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('UNO_KEYSTORE_PASS')
+                keyAlias 'uno'
+                keyPassword System.getenv('UNO_KEYSTORE_PASS')
+            }
+        }
+    }
+    buildTypes { release { minifyEnabled false; if (ks) signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

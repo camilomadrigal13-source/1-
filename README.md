@@ -1,0 +1,17 @@
+# Uno por ciento
+
+App Android para construir buenos hábitos y romper los malos. Los datos se quedan en el teléfono.
+
+- Hoy: marcar hábitos, versión de 2 minutos, racha y "no falles dos veces"
+- Hábitos: identidad, señal, encadenado, recompensa y las cuatro leyes (también al revés)
+- Diagnóstico: inventario de hábitos, entorno físico y social, tiempo y cambios de vida
+- Progreso: calendario, cumplimiento a 30 días y revisión semanal
+- Contrato de hábito, recordatorios, respaldo y restauración
+
+Textos propios, inspirados en el método de James Clear. No es una app oficial ni está afiliada al autor.
+
+## Instalar
+Descargar el APK de la sección Releases (Android 8 o superior).
+
+## Compilar
+`gradle assembleRelease` con Android SDK 35 y JDK 17+. Para firmar: variables `UNO_KEYSTORE` y `UNO_KEYSTORE_PASS`.

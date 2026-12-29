@@ -1,0 +1,121 @@
+package com.camilomadrigal.unoporciento;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+
+public class MainActivity extends Activity {
+    private static final int EXPORT = 1, IMPORT = 2;
+    private WebView web;
+    private String pendingExport;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF12302B);
+        web = new WebView(this);
+        root.addView(web);
+        setContentView(root);
+        // Android 15 dibuja de borde a borde: se respetan las barras del sistema y el teclado.
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((v, in) -> {
+                android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setAllowFileAccess(false);
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsConfirm(WebView v, String url, String msg, JsResult r) {
+                new AlertDialog.Builder(MainActivity.this).setMessage(msg)
+                        .setPositiveButton("Sí", (d, w) -> r.confirm())
+                        .setNegativeButton("No", (d, w) -> r.cancel())
+                        .setOnCancelListener(d -> r.cancel()).show();
+                return true;
+            }
+        });
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.loadUrl("file:///android_asset/index.html");
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        web.evaluateJavascript("window.onResumeApp&&onResumeApp()", null);
+    }
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.goBack?goBack():false", r -> { if (!"true".equals(r)) finish(); });
+    }
+
+    class Bridge {
+        @JavascriptInterface public String load() {
+            return getSharedPreferences("data", MODE_PRIVATE).getString("json", "");
+        }
+        @JavascriptInterface public void save(String json) {
+            getSharedPreferences("data", MODE_PRIVATE).edit().putString("json", json).apply();
+            Reminders.scheduleAll(MainActivity.this);
+        }
+        @JavascriptInterface public void askNotifications() {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0));
+        }
+        @JavascriptInterface public void share(String text) {
+            Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+            startActivity(Intent.createChooser(i, "Compartir"));
+        }
+        @JavascriptInterface public void exportData(String json) {
+            pendingExport = json;
+            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, "uno-por-ciento-respaldo.json"), EXPORT);
+        }
+        @JavascriptInterface public void importData() {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*"), IMPORT);
+        }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try {
+            if (req == EXPORT && pendingExport != null) {
+                try (OutputStream o = getContentResolver().openOutputStream(uri, "wt")) {
+                    o.write(pendingExport.getBytes(StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this, "Respaldo guardado", Toast.LENGTH_SHORT).show();
+            } else if (req == IMPORT) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0; ) {
+                        bytes.write(buf, 0, n);
+                        if (bytes.size() > 5_000_000) throw new java.io.IOException("archivo demasiado grande");
+                    }
+                }
+                web.evaluateJavascript("onImport(" + JSONObject.quote(bytes.toString("UTF-8")) + ")", null);
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo completar: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+}
