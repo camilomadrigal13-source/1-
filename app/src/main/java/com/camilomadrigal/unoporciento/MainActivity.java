@@ -24,6 +24,8 @@ import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
     private static final int EXPORT = 1, IMPORT = 2;
+    // Direcciones fijas: la app solo lee el número de versión y abre la descarga oficial.
+    private static final String REPO = "https://github.com/camilomadrigal13-source/1-/raw/main/";
     private WebView web;
     private String pendingImport;
     private boolean loaded;
@@ -96,6 +98,17 @@ public class MainActivity extends Activity {
             startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
         }
+        @JavascriptInterface public String version() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+            catch (Exception e) { return ""; }
+        }
+        @JavascriptInterface public void checkUpdate(boolean manual) {
+            new Thread(() -> lookForUpdate(manual)).start();
+        }
+        @JavascriptInterface public void openUpdate() {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(REPO + "Uno-por-ciento.apk"))); }
+            catch (Exception e) { runOnUiThread(() -> Toast.makeText(MainActivity.this, "No hay navegador para descargar", Toast.LENGTH_LONG).show()); }
+        }
         @JavascriptInterface public void share(String text) {
             Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
             startActivity(Intent.createChooser(i, "Compartir"));
@@ -108,6 +121,32 @@ public class MainActivity extends Activity {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*"), IMPORT);
         }
+    }
+
+    private void lookForUpdate(boolean manual) {
+        String found = "", error = "";
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(REPO + "version.json").openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setUseCaches(false);
+            if (c.getResponseCode() != 200) throw new java.io.IOException("respuesta " + c.getResponseCode());
+            byte[] buf = new byte[2048];
+            int n = 0, r;
+            try (InputStream in = c.getInputStream()) {
+                while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) n += r;
+            }
+            JSONObject o = new JSONObject(new String(buf, 0, n, StandardCharsets.UTF_8));
+            long mine = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            if (o.getInt("code") > mine) found = o.getString("name");
+        } catch (Exception e) {
+            error = "No pude revisar. Verifica tu internet.";
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        String js = "window.onUpdate&&onUpdate(" + JSONObject.quote(found) + "," + JSONObject.quote(error) + "," + manual + ")";
+        runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 
     private void deliverImport() {

@@ -98,7 +98,7 @@ const quiet = h => { const t=plain(h.name); return /comer|ayun|calorias|adelgaza
 /* ---------- navegación ---------- */
 const TABS = [['hoy','☀','Hoy'],['habitos','＋','Hábitos'],['mapa','◎','Diagnóstico'],['progreso','▦','Progreso'],['guia','✦','Guía'],['mas','⚙','Más']];
 let route = {tab:'hoy'};
-let draft = {}, shownDay = today();
+let draft = {}, shownDay = today(), newVersion = '';
 const leaveForm = () => !route.dirty || confirm('¿Descartar los cambios del hábito?');
 function go(tab,extra){ route={tab,...extra}; render(); $('#view').scrollTop=0; }
 window.goBack = () => { if(route.form){ if(leaveForm()) go(route.tab); return true; } if(route.tab!=='hoy'){ go('hoy'); return true; } return false; };
@@ -151,6 +151,7 @@ VIEWS.hoy = () => {
   const last = db.reviews[db.reviews.length-1];
   const since = last?last.date:active().map(h=>h.start).sort()[0];
   let top = '';
+  if(newVersion) top+=`<div class="card"><b>Hay una versión nueva (${esc(newVersion)}).</b><p class="mute">Tus datos se conservan.</p><button class="btn" data-a="update">Actualizar</button></div>`;
   if(native && active().some(h=>h.remind) && !native.notificationsEnabled()) top+='<div class="card warn">Las notificaciones están apagadas: los recordatorios no sonarán.<button class="btn alt" data-a="notifSettings">Activarlas</button></div>';
   if(addDays(since,7)<=today()) top+='<div class="card">Revisión de 3 minutos: mira tu semana y ajusta una sola cosa.<button class="btn" data-a="tab" data-v="progreso">Hacer revisión</button></div>';
   else if(last&&last.next) top+=`<div class="card"><b>Tu ajuste de esta semana:</b> ${esc(last.next)}</div>`;
@@ -250,8 +251,16 @@ VIEWS.guia = () => GUIDE.map(g=>`<div class="card"><h3>${g[0]}</h3><p>${g[1]}</p
 const CONTRACT = [['habit','Me comprometo a'],['cost','Si me cuesta, voy a'],['partner','Mi persona de apoyo']];
 VIEWS.mas = () => `<div class="card"><h2>Mi acuerdo de apoyo</h2>${CONTRACT.map(([k,t])=>`<label>${t}<input data-contract="${k}" value="${esc(db.contract[k])}" maxlength="300"></label>`).join('')}
   <button class="btn" data-a="shareContract">Compartir con mi persona de apoyo</button></div>
+  <div class="card"><h2>Actualizaciones</h2><p class="mute">Versión instalada: ${native?esc(native.version()):'web'}. La app busca versiones nuevas al abrirse.</p>
+  <button class="btn alt" data-a="checkUpdate">Buscar actualización</button>${newVersion?'<button class="btn" data-a="update">Actualizar a '+esc(newVersion)+'</button>':''}</div>
   <div class="card"><h2>Tus datos</h2><p class="mute">Todo queda en este teléfono. Guarda un respaldo de vez en cuando.</p>
   <button class="btn alt" data-a="export">Guardar respaldo</button><button class="btn alt" data-a="import">Restaurar respaldo</button><button class="btn danger" data-a="wipe">Borrar todo</button></div>`;
+
+window.onUpdate = (name,error,manual) => {
+  newVersion = name;
+  if(manual && !name) alert(error||'Ya tienes la última versión.');
+  if(!route.form && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName||'')) render();
+};
 
 window.onImport = text => {
   let d=null; try{ d=clean(JSON.parse(text)); }catch(e){}
@@ -308,6 +317,8 @@ const ACT = {
   anchor:e=>go('habitos',{form:newHabit({stack:db.scorecard[+e.v].text})}),
   breakIt:e=>go('habitos',{form:newHabit({kind:'romper',name:db.scorecard[+e.v].text})}),
   notifSettings:()=>native.notificationSettings(),
+  update:()=>native&&native.openUpdate(),
+  checkUpdate:()=>native&&native.checkUpdate(true),
   archive:e=>{const h=find(e.id);h.archived=!h.archived;
     if(h.archived) h.archivedOn=today();
     else { const marked=Object.keys(h.log).sort().pop(); const from=h.archivedOn||(marked?addDays(marked,1):h.start); (h.pauses=h.pauses||[]).push([from,today()]); delete h.archivedOn; }
@@ -349,3 +360,4 @@ const askIfNeeded = () => { if(native && active().some(h=>h.remind)) native.askN
 setInterval(()=>{ if(!route.form && today()!==shownDay) render(); }, 30000);
 askIfNeeded();
 render();
+if(native) native.checkUpdate(false);

@@ -13,5 +13,7 @@ Textos propios, inspirados en el método de James Clear. No es una app oficial n
 ## Instalar
 Descargar [Uno-por-ciento.apk](Uno-por-ciento.apk) (Android 8 o superior).
 
+La app avisa cuando hay una versión nueva (compara con `version.json`). Al publicar: subir `versionCode`, firmar con la misma llave y actualizar el APK y `version.json`.
+
 ## Compilar
 `gradle assembleRelease` con Android SDK 35 y JDK 17+. Para firmar: variables `UNO_KEYSTORE` y `UNO_KEYSTORE_PASS`.
