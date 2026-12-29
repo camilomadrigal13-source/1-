@@ -98,12 +98,18 @@ public class Reminders extends BroadcastReceiver {
             if (log != null && log.optInt(today) > 0) return;
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel("habits", "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT));
-            PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class).putExtra("today", true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             boolean stop = "romper".equals(h.optString("kind"));
             String two = stop ? "" : h.optString("two");
             String title = (stop ? "Sin " : "") + h.optString("name");
             String body = stop ? (h.optString("l3").isEmpty() ? "Recuerda tu plan para evitarlo" : "Recuerda tu obstáculo: " + h.optString("l3"))
                     : two.isEmpty() ? "Es la hora de tu hábito" : "Empieza en 2 minutos: " + two;
+            String stack = h.optString("stack"), place = h.optString("place");
+            if (!stop) {
+                String cue = (stack.isEmpty() ? "" : "Después de " + stack + ". ") + (place.isEmpty() ? "" : "En " + place + ". ");
+                if (!two.isEmpty()) { title = "Ahora: " + two; body = cue + "Con 2 minutos basta."; }
+                else body = cue + body;
+            }
             nm.notify(id.hashCode(), new Notification.Builder(c, "habits")
                     .setSmallIcon(R.drawable.notif)
                     .setContentTitle(title)

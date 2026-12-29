@@ -68,6 +68,11 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.onResumeApp&&onResumeApp()", null);
     }
 
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (i.getBooleanExtra("today", false)) web.evaluateJavascript("window.openToday&&openToday()", null);
+    }
+
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.goBack?goBack():false", r -> { if (!"true".equals(r)) finish(); });
     }
@@ -83,6 +88,13 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void askNotifications() {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 0));
+        }
+        @JavascriptInterface public boolean notificationsEnabled() {
+            return getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        }
+        @JavascriptInterface public void notificationSettings() {
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
         }
         @JavascriptInterface public void share(String text) {
             Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
