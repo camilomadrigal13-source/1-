@@ -14,29 +14,42 @@ function clean(o){
   const d = blank();
   if(!o || typeof o!=='object' || !Array.isArray(o.habits)) return null;
   d.habits = o.habits.filter(h=>h&&typeof h.name==='string').map(h=>({...h,
-    id: /^[a-z0-9]+$/.test(h.id)?h.id:uid(),
-    days: Array.isArray(h.days)?h.days.filter(n=>Number.isInteger(n)&&n>=0&&n<7):[0,1,2,3,4,5,6],
+    id: typeof h.id==='string'&&/^[a-z0-9]+$/.test(h.id)?h.id:uid(),
+    kind: h.kind==='romper'?'romper':'construir',
+    days: Array.isArray(h.days)&&h.days.length?h.days.filter(n=>Number.isInteger(n)&&n>=0&&n<7):[0,1,2,3,4,5,6],
     log: h.log&&typeof h.log==='object'?h.log:{},
-    start: /^\d{4}-\d{2}-\d{2}$/.test(h.start)?h.start:today()}));
+    time: typeof h.time==='string'?h.time:'',
+    hist: Array.isArray(h.hist)?h.hist.filter(x=>x&&typeof x.until==='string'&&Array.isArray(x.days)):[],
+    pauses: Array.isArray(h.pauses)?h.pauses.filter(x=>Array.isArray(x)):[],
+    start: typeof h.start==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(h.start)?h.start:today()}));
   d.scorecard = Array.isArray(o.scorecard)?o.scorecard.filter(x=>x&&typeof x.text==='string'):[];
   d.reviews = Array.isArray(o.reviews)?o.reviews.filter(x=>x&&typeof x.date==='string'):[];
   if(o.audits&&typeof o.audits==='object') d.audits=o.audits;
   if(o.contract&&typeof o.contract==='object') d.contract=o.contract;
   return d;
 }
+// Si lo guardado no se puede leer, no se sobrescribe hasta que el usuario decida.
+let broken = false;
 function load(){
-  try { const raw = native ? native.load() : localStorage.getItem('uno'); return clean(JSON.parse(raw)) || blank(); }
-  catch(e){ return blank(); }
+  let raw='';
+  try { raw = native ? native.load() : localStorage.getItem('uno'); } catch(e){}
+  if(!raw) return blank();
+  try { const d=clean(JSON.parse(raw)); if(d) return d; } catch(e){}
+  broken = true; return blank();
 }
 let db = load();
 function save(){
+  if(broken) return;
   const s = JSON.stringify(db);
   if(native) native.save(s); else try{ localStorage.setItem('uno',s); }catch(e){}
 }
 
 /* ---------- cálculos ---------- */
 const active = () => db.habits.filter(h=>!h.archived);
-const due = (h,d) => d>=h.start && h.days.includes(dow(d));
+// Los días y las pausas anteriores se conservan para no reescribir el historial.
+const daysAt = (h,d) => (h.hist||[]).find(x=>d<x.until)?.days || h.days;
+const paused = (h,d) => (h.pauses||[]).some(([a,b])=>d>=a&&d<b);
+const due = (h,d) => d>=h.start && !paused(h,d) && daysAt(h,d).includes(dow(d));
 // log: 1 = completo, 2 = versión de 2 minutos (cuenta para la racha)
 function streak(h){
   let n=0, d=today();
@@ -71,11 +84,14 @@ const votes = h => Object.values(h.log).filter(Boolean).length;
 /* ---------- navegación ---------- */
 const TABS = [['hoy','☀','Hoy'],['habitos','＋','Hábitos'],['mapa','◎','Diagnóstico'],['progreso','▦','Progreso'],['guia','✦','Guía'],['mas','⚙','Más']];
 let route = {tab:'hoy'};
+let draft = {}, shownDay = today();
+const leaveForm = () => !route.dirty || confirm('¿Descartar los cambios del hábito?');
 function go(tab,extra){ route={tab,...extra}; render(); $('#view').scrollTop=0; }
-window.goBack = () => { if(route.form||route.sel){ go(route.tab); return true; } if(route.tab!=='hoy'){ go('hoy'); return true; } return false; };
+window.goBack = () => { if(route.form){ if(leaveForm()) go(route.tab); return true; } if(route.tab!=='hoy'){ go('hoy'); return true; } return false; };
 window.onResumeApp = () => { if(!route.form && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName||'')) render(); };
 
 function render(){
+  shownDay = today();
   const t = TABS.find(x=>x[0]===route.tab);
   $('#title').textContent = route.form ? (route.form.id?'Editar hábito':'Nuevo hábito') : t[2];
   $('#sub').textContent = new Date().toLocaleDateString('es-CO',{weekday:'long',day:'numeric',month:'long'});
@@ -85,20 +101,26 @@ function render(){
 
 /* ---------- Hoy ---------- */
 function todayCard(h){
-  const v=h.log[today()];
-  const cue = [h.stack?'Después de '+h.stack:'', h.time, h.place].filter(Boolean).join(' · ');
+  const v=h.log[today()], stop=h.kind==='romper';
+  const cue = [h.stack&&!stop?'Después de '+h.stack:'', h.time, h.place].filter(Boolean).join(' · ');
+  const label = (stop?'Sin ':'')+h.name;
+  const plan = [['identity','Quiero ser alguien que'],...LAWS[stop?'romper':'construir'].map(l=>[l[0],l[1]]),['fun','Para disfrutarlo']].filter(([k])=>h[k]);
   return `<div class="card ${missedLast(h)&&!v?'warn':''}">
-  <div class="row"><button class="check ${v===1?'on':v===2?'half':''}" data-a="done" data-id="${h.id}" aria-label="Marcar">${v?'✓':''}</button>
-  <div class="grow"><h3>${h.kind==='romper'?'Sin ':''}${esc(h.name)}</h3><div class="mute">${esc(cue)}</div>
-  <span class="tag">Racha ${streak(h)} · ${votes(h)} votos</span></div></div>
-  ${h.two&&!v?`<button class="link" data-a="two" data-id="${h.id}">Hice la versión de 2 min: ${esc(h.two)}</button>`:''}
-  ${missedLast(h)&&!v?'<p class="mute">Fallaste la última vez. Hoy no falles dos veces.</p>':''}
-  ${v&&h.reward?`<p class="mute">Tu recompensa: ${esc(h.reward)}</p>`:''}</div>`;
+  <div class="row"><button class="check ${v===1?'on':v===2?'half':''}" data-a="done" data-id="${h.id}" aria-label="Marcar: ${esc(label)}" aria-pressed="${!!v}">${v?'✓':''}</button>
+  <div class="grow"><h3>${esc(label)}</h3><div class="mute">${esc(cue)}</div>
+  <span class="tag">Racha ${streak(h)} · cumplido ${votes(h)} ${votes(h)===1?'vez':'veces'}</span></div></div>
+  ${v?'':`<p class="mute">${stop?'Toca el círculo si hoy lo evitaste.':'Toca el círculo al cumplirlo.'}</p>`}
+  ${h.two&&!stop&&!v?`<button class="link" data-a="two" data-id="${h.id}">Hice la versión de 2 min: ${esc(h.two)}</button>`:''}
+  ${missedLast(h)&&!v?'<p class="mute">La última vez no se pudo. Hoy retómalo.</p>':''}
+  ${v&&h.reward?`<p class="mute">Tu recompensa: ${esc(h.reward)}</p>`:''}
+  ${plan.length?`<details><summary class="mute">Mi plan</summary>${plan.map(([k,t])=>`<p class="mute"><b>${t}:</b> ${esc(h[k])}</p>`).join('')}</details>`:''}</div>`;
 }
 const VIEWS = {};
 VIEWS.hoy = () => {
+  if(broken) return `<div class="card warn"><h2>No pude leer tus datos</h2><p>No se ha borrado nada. Guarda una copia y luego restaura un respaldo o empieza de cero.</p>
+  <button class="btn" data-a="export">Guardar copia</button><button class="btn alt" data-a="import">Restaurar respaldo</button><button class="btn danger" data-a="wipe">Empezar de cero</button></div>`;
   const list = active().filter(h=>due(h,today())).sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
-  if(!active().length) return `<div class="card"><h2>Empieza pequeño</h2><p>Mejorar 1 % cada día, sostenido un año, multiplica por cerca de 37.</p><p>Primero haz el inventario de lo que ya haces (Diagnóstico) o crea tu primer hábito.</p>
+  if(!active().length) return `<div class="card"><h2>Empieza pequeño</h2><p>Como ilustración matemática, 1 % compuesto durante un año da cerca de 38 veces. Los hábitos reales no crecen tan parejo, pero lo pequeño sí se acumula.</p><p>Primero haz el inventario de lo que ya haces (Diagnóstico) o crea tu primer hábito.</p>
   <button class="btn" data-a="new">Crear mi primer hábito</button><button class="btn alt" data-a="tab" data-v="mapa">Hacer el diagnóstico</button></div>`;
   const done = list.filter(h=>h.log[today()]).length;
   return (list.length?`<p><b>${done} de ${list.length}</b> hoy</p><div class="bar"><div style="width:${done*100/list.length}%"></div></div>`:'<div class="card">Hoy no tienes hábitos programados.</div>')
@@ -107,7 +129,7 @@ VIEWS.hoy = () => {
 
 /* ---------- Hábitos y asistente ---------- */
 VIEWS.habitos = () => `<button class="btn" data-a="new" style="margin:0 0 12px">Nuevo hábito</button>` +
-  db.habits.map(h=>`<div class="card"><h3>${esc(h.name)} ${h.archived?'(archivado)':''}</h3><div class="mute">${h.kind==='romper'?'Romper':'Construir'}${h.identity?' · Soy '+esc(h.identity):''}</div>
+  db.habits.map(h=>`<div class="card"><h3>${esc(h.name)} ${h.archived?'(archivado)':''}</h3><div class="mute">${h.kind==='romper'?'Romper':'Construir'}${h.identity?' · Quiero ser alguien que '+esc(h.identity):''}</div>
   <button class="link" data-a="edit" data-id="${h.id}">Editar</button><button class="link" data-a="archive" data-id="${h.id}">${h.archived?'Reactivar':'Archivar'}</button><button class="link" data-a="del" data-id="${h.id}">Borrar</button></div>`).join('');
 
 const LAWS = {
@@ -118,17 +140,19 @@ const field = (f,k,title,hint,ph) => `<label>${title}${hint?`<small>${hint}</sma
 function formView(f){
   const r = f.kind==='romper';
   return `<div class="card"><div class="chips">${['construir','romper'].map(k=>`<button class="chip ${f.kind===k?'on':''}" data-a="kind" data-v="${k}">${k==='construir'?'Construir uno bueno':'Romper uno malo'}</button>`).join('')}</div>
-  ${field(f,'identity','Quiero ser alguien que…','La identidad va antes que la meta.','cuida su cuerpo')}
   ${field(f,'name',r?'¿Qué vas a dejar de hacer?':'¿Qué vas a hacer?',r?'En la pantalla Hoy marcarás los días sin hacerlo.':'',r?'revisar el celular en la cama':'leer 10 páginas')}
   <label>Días</label><div class="chips">${['D','L','M','X','J','V','S'].map((d,i)=>`<button class="chip ${f.days.includes(i)?'on':''}" data-a="day" data-v="${i}">${d}</button>`).join('')}</div>
   <label>Hora<input type="time" data-f="time" value="${esc(f.time)}"></label>
-  <label><input type="checkbox" data-f="remind" ${f.remind?'checked':''}>Recordarme a esa hora</label>
+  <label><input type="checkbox" data-f="remind" ${f.remind?'checked':''}>Recordarme a esa hora</label></div>
+  <button class="btn" data-a="saveHabit" style="margin:0 0 12px">Guardar</button>
+  <div class="card"><details data-k="more" ${f.more||f.id?'open':''}><summary>Más opciones (opcional)</summary>
+  ${field(f,'identity','Quiero ser alguien que…','La identidad va antes que la meta.','cuida su cuerpo')}
   ${field(f,'place','Lugar','','la sala')}
-  ${field(f,'stack','Después de…','Encadénalo a algo que ya haces.','servir el café')}
+  ${r?'':field(f,'stack','Después de…','Encadénalo a algo que ya haces.','servir el café')}
   ${r?'':field(f,'two','Versión de 2 minutos','El arranque tan pequeño que no puedas negarte.','abrir el libro y leer una página')}
   ${field(f,'reward','Recompensa inmediata','','mi café favorito')}
-  ${field(f,'fun','¿Cómo hacerlo divertido?','','con música, en compañía, como un reto')}</div>
-  <div class="card"><h3>Las cuatro leyes${r?' al revés':''}</h3>${LAWS[f.kind].map(l=>field(f,l[0],l[1],l[2])).join('')}</div>
+  ${r?'':field(f,'fun','¿Cómo hacerlo divertido?','','con música, en compañía, como un reto')}
+  <h3 style="margin-top:14px">Las cuatro leyes${r?' al revés':''}</h3>${LAWS[f.kind].map(l=>field(f,l[0],l[1],l[2])).join('')}</details></div>
   <button class="btn" data-a="saveHabit">Guardar</button><button class="btn alt" data-a="cancel">Cancelar</button>`;
 }
 
@@ -150,7 +174,8 @@ function calendar(h){
   let out='';
   for(let d=start; d<=t; d=addDays(d,1)){
     const v=h.log[d], c = v===1?'d':v===2?'h':(due(h,d)&&d<t?'m':'');
-    out+=`<i class="${c}" data-a="past" data-id="${h.id}" data-v="${d}">${+d.slice(8)}</i>`;
+    out+= d<h.start ? `<i class="x">${+d.slice(8)}</i>`
+      : `<i class="${c}" data-a="past" data-id="${h.id}" data-v="${d}">${+d.slice(8)}${v===2?' ½':c==='m'?' ✗':v?' ✓':''}</i>`;
   }
   return `<div class="grid">${['L','M','X','J','V','S','D'].map(x=>`<i class="e">${x}</i>`).join('')}${out}</div>`;
 }
@@ -158,13 +183,13 @@ VIEWS.progreso = () => {
   const cards = active().map(h=>{
     const r=rate(h,30), age=Math.round((new Date(today())-new Date(h.start))/864e5);
     return `<div class="card"><h3>${esc(h.name)}</h3><div class="stats"><div><div class="big">${streak(h)}</div><span class="mute">racha</span></div><div><div class="big">${best(h)}</div><span class="mute">mejor</span></div><div><div class="big">${r===null?'–':r+'%'}</div><span class="mute">30 días</span></div></div>
-    ${calendar(h)}<p class="mute" style="margin-top:8px">Toca un día pasado para corregirlo.</p>
-    ${age>=14&&age<60?'<p class="mute">Meseta: los resultados tardan en verse. Lo que repites se está acumulando.</p>':''}
+    ${calendar(h)}<p class="mute" style="margin-top:8px">✓ hecho · ½ versión de 2 min · ✗ fallado. Toca un día para corregirlo.</p>
+    ${age>=14&&age<60&&r>0?'<p class="mute">Meseta: los resultados tardan en verse. Lo que repites se está acumulando.</p>':''}
     ${r!==null&&age>=7&&r<50?'<p class="tag">Está difícil: hazlo más pequeño o cambia la señal.</p>':''}
     ${r!==null&&age>=30&&r>=90?'<p class="tag">Ya lo dominas: sube un poco el reto para no aburrirte.</p>':''}</div>`;
   }).join('') || '<div class="card">Aún no hay hábitos.</div>';
   return cards + `<div class="card"><h2>Revisión semanal</h2>
-  <label>¿Qué salió bien?<textarea id="r1" maxlength="1000"></textarea></label><label>¿Qué no salió y por qué?<textarea id="r2" maxlength="1000"></textarea></label><label>¿Qué 1 % ajusto la próxima semana?<textarea id="r3" maxlength="1000"></textarea></label>
+  <label>¿Qué salió bien?<textarea id="r1" data-draft="r1" maxlength="1000">${esc(draft.r1)}</textarea></label><label>¿Qué no salió y por qué?<textarea id="r2" data-draft="r2" maxlength="1000">${esc(draft.r2)}</textarea></label><label>¿Qué 1 % ajusto la próxima semana?<textarea id="r3" data-draft="r3" maxlength="1000">${esc(draft.r3)}</textarea></label>
   <button class="btn" data-a="review">Guardar revisión</button></div>`
   + db.reviews.slice().reverse().map(r=>`<div class="card"><b>${esc(r.date)}</b><p>✓ ${esc(r.good)}</p><p>✗ ${esc(r.bad)}</p><p>→ ${esc(r.next)}</p></div>`).join('');
 };
@@ -195,7 +220,7 @@ VIEWS.mas = () => `<div class="card"><h2>Contrato de hábito</h2>${CONTRACT.map(
 window.onImport = text => {
   let d=null; try{ d=clean(JSON.parse(text)); }catch(e){}
   if(!d){ alert('Ese archivo no es un respaldo válido.'); return; }
-  if(confirm('¿Reemplazar los datos actuales por el respaldo?')){ db=d; save(); go('hoy'); }
+  if(confirm('¿Reemplazar los datos actuales por el respaldo?')){ db=d; broken=false; save(); askIfNeeded(); go('hoy'); }
 };
 
 /* ---------- eventos ---------- */
@@ -203,43 +228,63 @@ const newHabit = () => ({kind:'construir',days:[0,1,2,3,4,5,6],remind:false,time
 const find = id => db.habits.find(h=>h.id===id);
 function toggle(h,d,val){ if(h.log[d]) delete h.log[d]; else h.log[d]=val; save(); }
 const ACT = {
-  tab:e=>go(e.v),
+  tab:e=>{ if(leaveForm()) go(e.v); },
   new:()=>go('habitos',{form:newHabit()}),
   edit:e=>go('habitos',{form:structuredClone(find(e.id))}),
-  cancel:()=>go('habitos'),
-  kind:e=>{route.form.kind=e.v;render();},
-  day:e=>{const d=route.form.days, n=+e.v; d.includes(n)?d.splice(d.indexOf(n),1):d.push(n); render();},
+  cancel:()=>{ if(leaveForm()) go('habitos'); },
+  kind:e=>{route.form.kind=e.v;route.dirty=true;render();},
+  day:e=>{const d=route.form.days, n=+e.v; d.includes(n)?d.splice(d.indexOf(n),1):d.push(n); route.dirty=true; render();},
   saveHabit:()=>{
     const f=route.form; f.name=(f.name||'').trim();
     if(!f.name) return alert('Escribe qué vas a hacer.');
     if(!f.days.length) return alert('Elige al menos un día.');
     if(f.remind&&!f.time) return alert('Para recordarte necesito la hora.');
-    if(f.id) db.habits[db.habits.findIndex(h=>h.id===f.id)]=f; else db.habits.push({...f,id:uid()});
+    if(f.kind==='romper'){ f.two=''; f.stack=''; f.fun=''; }
+    delete f.more;
+    if(f.id){
+      const i=db.habits.findIndex(h=>h.id===f.id), old=db.habits[i], t=today();
+      if([...old.days].sort().join()!==[...f.days].sort().join() && !(f.hist||[]).some(x=>x.until===t))
+        f.hist=[...(f.hist||[]),{until:t,days:old.days}];
+      db.habits[i]=f;
+    } else db.habits.push({...f,id:uid(),start:today()});
     if(f.remind&&native) native.askNotifications();
     save(); go('hoy');
   },
   done:e=>{toggle(find(e.id),today(),1);render();},
   two:e=>{toggle(find(e.id),today(),2);render();},
-  past:e=>{const h=find(e.id); if(e.v<h.start) h.start=e.v; toggle(h,e.v,1); const y=$('#view').scrollTop; render(); $('#view').scrollTop=y;},
-  archive:e=>{const h=find(e.id);h.archived=!h.archived;save();render();},
+  past:e=>{const h=find(e.id); toggle(h,e.v,1); const y=$('#view').scrollTop; render(); $('#view').scrollTop=y;},
+  archive:e=>{const h=find(e.id);h.archived=!h.archived;
+    if(h.archived) h.archivedOn=today(); else if(h.archivedOn){ (h.pauses=h.pauses||[]).push([h.archivedOn,today()]); delete h.archivedOn; }
+    save();render();},
   del:e=>{if(confirm('¿Borrar este hábito y su historial?')){db.habits=db.habits.filter(h=>h.id!==e.id);save();render();}},
   addScore:()=>{const v=$('#score').value.trim(); if(v){db.scorecard.push({text:v,mark:'='});save();render();}},
   mark:e=>{const x=db.scorecard[+e.v]; x.mark={'=':'+','+':'−','−':'='}[x.mark]||'=';save();render();},
-  delScore:e=>{db.scorecard.splice(+e.v,1);save();render();},
-  review:()=>{const [good,bad,next]=['#r1','#r2','#r3'].map(s=>$(s).value.trim()); if(!(good||bad||next)) return alert('Escribe algo primero.'); db.reviews.push({date:today(),good,bad,next});save();render();},
+  delScore:e=>{if(confirm('¿Quitar esta anotación?')){db.scorecard.splice(+e.v,1);save();render();}},
+  review:()=>{const [good,bad,next]=['#r1','#r2','#r3'].map(s=>$(s).value.trim()); if(!(good||bad||next)) return alert('Escribe algo primero.'); db.reviews.push({date:today(),good,bad,next});draft={};save();render();},
   shareContract:()=>{const c=db.contract; const t=CONTRACT.map(([k,l])=>l+': '+(c[k]||'')).join('\n'); if(native) native.share(t); else alert(t);},
   export:()=>{ if(native) native.exportData(JSON.stringify(db)); },
   import:()=>{ if(native) native.importData(); },
-  wipe:()=>{if(confirm('¿Borrar TODOS tus datos? No se puede deshacer.')){db=blank();save();go('hoy');}}
+  wipe:()=>{if(confirm('¿Borrar TODOS tus datos? No se puede deshacer.')){db=blank();broken=false;save();go('hoy');}}
 };
 document.addEventListener('click',ev=>{
-  const b=ev.target.closest('[data-a]'); if(b) ACT[b.dataset.a]({...b.dataset});
+  const b=ev.target.closest('[data-a]'); if(!b) return;
+  // Si cambió el día con la app abierta, primero se actualiza la pantalla.
+  if(!route.form && today()!==shownDay) return render();
+  ACT[b.dataset.a]({...b.dataset});
 });
 document.addEventListener('input',ev=>{
   const t=ev.target, d=t.dataset;
-  if(d.f&&route.form) route.form[d.f]=t.type==='checkbox'?t.checked:t.value;
+  if(d.f&&route.form){ route.form[d.f]=t.type==='checkbox'?t.checked:t.value; route.dirty=true; }
+  if(d.draft) draft[d.draft]=t.value;
   if(d.audit){db.audits[d.audit]=t.value;save();}
   if(d.contract){db.contract[d.contract]=t.value;save();}
 });
-document.addEventListener('toggle',ev=>{ if(ev.target.open) route.open=ev.target.dataset.k; },true);
+document.addEventListener('toggle',ev=>{
+  const k=ev.target.dataset.k;
+  if(k==='more'){ if(route.form) route.form.more=ev.target.open; }
+  else if(k&&ev.target.open) route.open=k;
+},true);
+const askIfNeeded = () => { if(native && active().some(h=>h.remind)) native.askNotifications(); };
+setInterval(()=>{ if(!route.form && today()!==shownDay) render(); }, 30000);
+askIfNeeded();
 render();

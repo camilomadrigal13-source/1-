@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.text.SimpleDateFormat;
@@ -20,7 +21,15 @@ import java.util.Locale;
 public class Reminders extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         String id = i.getStringExtra("id");
-        if (id != null) show(c, id);
+        SharedPreferences p = c.getSharedPreferences("alarms", Context.MODE_PRIVATE);
+        String action = i.getAction();
+        if (id != null) {
+            show(c, id);
+            p.edit().remove(id).apply();
+        } else if (Intent.ACTION_TIMEZONE_CHANGED.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_BOOT_COMPLETED.equals(action)) {
+            p.edit().clear().apply();
+        }
         scheduleAll(c);
     }
 
@@ -39,20 +48,29 @@ public class Reminders extends BroadcastReceiver {
     static void scheduleAll(Context c) {
         AlarmManager am = c.getSystemService(AlarmManager.class);
         SharedPreferences p = c.getSharedPreferences("alarms", Context.MODE_PRIVATE);
-        // Cancela las anteriores (incluye hábitos ya borrados).
-        for (String id : p.getString("ids", "").split(",")) if (!id.isEmpty()) am.cancel(alarm(c, id));
+        SharedPreferences.Editor e = p.edit();
+        java.util.Set<String> old = new java.util.HashSet<>(p.getAll().keySet());
         JSONArray hs = habits(c);
-        StringBuilder ids = new StringBuilder();
         for (int k = 0; hs != null && k < hs.length(); k++) {
             JSONObject h = hs.optJSONObject(k);
             if (h == null || !h.optBoolean("remind") || h.optBoolean("archived")) continue;
+            String id = h.optString("id");
             long when = next(h.optString("time"), h.optJSONArray("days"));
             if (when == 0) continue;
-            String id = h.optString("id");
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, alarm(c, id));
-            ids.append(id).append(',');
+            old.remove(id);
+            String sig = h.optString("time") + h.optJSONArray("days");
+            String[] saved = p.getString(id, "0;").split(";", 2);
+            long prev = Long.parseLong(saved[0]), now = System.currentTimeMillis();
+            // Si ya venció pero Android aún no la entrega, no se cancela.
+            if (saved[1].equals(sig) && prev <= now && now - prev < 3 * 3600_000L) continue;
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms())
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, alarm(c, id));
+            else
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, alarm(c, id));
+            e.putString(id, when + ";" + sig);
         }
-        p.edit().putString("ids", ids.toString()).apply();
+        for (String id : old) { am.cancel(alarm(c, id)); e.remove(id); }
+        e.apply();
     }
 
     static long next(String time, JSONArray days) {
@@ -81,11 +99,15 @@ public class Reminders extends BroadcastReceiver {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel("habits", "Recordatorios", NotificationManager.IMPORTANCE_DEFAULT));
             PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-            String two = h.optString("two");
+            boolean stop = "romper".equals(h.optString("kind"));
+            String two = stop ? "" : h.optString("two");
+            String title = (stop ? "Sin " : "") + h.optString("name");
+            String body = stop ? (h.optString("l3").isEmpty() ? "Recuerda tu plan para evitarlo" : "Recuerda tu obstáculo: " + h.optString("l3"))
+                    : two.isEmpty() ? "Es la hora de tu hábito" : "Empieza en 2 minutos: " + two;
             nm.notify(id.hashCode(), new Notification.Builder(c, "habits")
                     .setSmallIcon(R.drawable.notif)
-                    .setContentTitle(h.optString("name"))
-                    .setContentText(two.isEmpty() ? "Es la hora de tu hábito" : "Empieza en 2 minutos: " + two)
+                    .setContentTitle(title)
+                    .setContentText(body)
                     .setContentIntent(open).setAutoCancel(true).build());
         }
     }

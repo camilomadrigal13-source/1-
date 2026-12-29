@@ -25,7 +25,8 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final int EXPORT = 1, IMPORT = 2;
     private WebView web;
-    private String pendingExport;
+    private String pendingImport;
+    private boolean loaded;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -37,7 +38,7 @@ public class MainActivity extends Activity {
         // Android 15 dibuja de borde a borde: se respetan las barras del sistema y el teclado.
         if (Build.VERSION.SDK_INT >= 30) {
             root.setOnApplyWindowInsetsListener((v, in) -> {
-                android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
                 return WindowInsets.CONSUMED;
             });
@@ -54,6 +55,10 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) { loaded = true; deliverImport(); }
+        });
+        Reminders.scheduleAll(this);
         web.addJavascriptInterface(new Bridge(), "Android");
         web.loadUrl("file:///android_asset/index.html");
     }
@@ -84,7 +89,6 @@ public class MainActivity extends Activity {
             startActivity(Intent.createChooser(i, "Compartir"));
         }
         @JavascriptInterface public void exportData(String json) {
-            pendingExport = json;
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/json").putExtra(Intent.EXTRA_TITLE, "uno-por-ciento-respaldo.json"), EXPORT);
         }
@@ -94,13 +98,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void deliverImport() {
+        if (!loaded || pendingImport == null) return;
+        web.evaluateJavascript("onImport(" + JSONObject.quote(pendingImport) + ")", null);
+        pendingImport = null;
+    }
+
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {
-            if (req == EXPORT && pendingExport != null) {
+            if (req == EXPORT) {
+                // Se lee lo guardado: sigue disponible aunque Android haya cerrado la app.
+                String json = getSharedPreferences("data", MODE_PRIVATE).getString("json", "");
+                if (json.isEmpty()) throw new java.io.IOException("no hay datos para respaldar");
                 try (OutputStream o = getContentResolver().openOutputStream(uri, "wt")) {
-                    o.write(pendingExport.getBytes(StandardCharsets.UTF_8));
+                    o.write(json.getBytes(StandardCharsets.UTF_8));
                 }
                 Toast.makeText(this, "Respaldo guardado", Toast.LENGTH_SHORT).show();
             } else if (req == IMPORT) {
@@ -112,7 +125,8 @@ public class MainActivity extends Activity {
                         if (bytes.size() > 5_000_000) throw new java.io.IOException("archivo demasiado grande");
                     }
                 }
-                web.evaluateJavascript("onImport(" + JSONObject.quote(bytes.toString("UTF-8")) + ")", null);
+                pendingImport = bytes.toString("UTF-8");
+                deliverImport();
             }
         } catch (Exception e) {
             Toast.makeText(this, "No se pudo completar: " + e.getMessage(), Toast.LENGTH_LONG).show();
